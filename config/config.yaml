@@ -1,0 +1,458 @@
+# BENGALURU FLOOD DEPTH ESTIMATOR - PRODUCTION CONFIG
+# Centralized configuration for training, inference, and deployment
+# Designed for AWS EC2, S3, ECR/ECS, and Lambda environments
+
+# ---------------------------------------------------------------------
+# TRAINING CONFIGURATION (EC2 / AWS Trainium)
+# ---------------------------------------------------------------------
+training:
+  model_type: "efficientnet_b0"
+  backbone_weights: "imagenet"
+  
+  # Image preprocessing
+  image_size: [224, 224]
+  normalization:
+    mean: [0.485, 0.456, 0.406]
+    std: [0.229, 0.224, 0.225]
+  
+  # Data augmentation (training phase only)
+  augmentation:
+    horizontal_flip_prob: 0.5
+    rotation_degrees: 15
+    perspective_distortion: 0.3
+    color_jitter:
+      brightness: 0.2
+      contrast: 0.2
+      saturation: 0.2
+      hue: 0.1
+    gaussian_blur_kernel: 3
+    gaussian_blur_sigma: [0.1, 2.0]
+  
+  # Optimizer & Loss
+  optimizer:
+    name: "AdamW"
+    learning_rate: 0.001
+    weight_decay: 0.0001
+  
+  loss_function: "MSELoss"
+  huber_delta: 5.0
+  
+  # Training hyperparameters
+  batch_size: 32
+  epochs: 20
+  num_workers: 4
+  pin_memory: true
+  
+  # Learning rate scheduler
+  lr_scheduler:
+    name: "ReduceLROnPlateau"
+    mode: "min"
+    factor: 0.5
+    patience: 3
+    min_lr: 0.00001
+  
+  # Early stopping
+  early_stopping:
+    enabled: true
+    patience: 5
+    min_delta: 0.001
+    metric: "val_loss"
+  
+  # Model checkpointing
+  checkpoint_dir: "models"
+  best_model_path: "models/best_flood_model_water_aware.pth"
+  save_frequency: 1  # save after every N epochs
+  model_registry:
+    enabled: false
+    bucket: ""
+    prefix: "bengaluru-flood/model-registry"
+
+# ---------------------------------------------------------------------
+# DATA INGESTION CONFIGURATION (S3 / Local)
+# ---------------------------------------------------------------------
+data:
+  # Local dataset paths (fallback for development)
+  train_dir: "flood_dataset/train"
+  val_dir: "flood_dataset/val"
+  test_dir: "flood_dataset/test"
+  manifest_file: "labels.csv"
+  label_source: "manifest"   # manifest | hybrid | filename
+  strict_loading: true
+  checksum_validation: true
+  quarantine_dir: "data/quarantine"
+  
+  # AWS S3 paths (production)
+  s3_bucket: "bengaluru-flood-datasets"
+  s3_train_prefix: "train/"
+  s3_val_prefix: "val/"
+  s3_test_prefix: "test/"
+  
+  # Data format
+  supported_formats: [".jpg", ".jpeg", ".png", ".gif", ".bmp"]
+  
+  # Filtering
+  min_image_size: [100, 100]
+  max_image_size: [4000, 4000]
+
+# ---------------------------------------------------------------------
+# INFERENCE & SERVING CONFIGURATION (ECS/Fargate, Lambda)
+# ---------------------------------------------------------------------
+inference:
+  model_path: "models/best_flood_model_water_aware.pth"
+  device: "cpu"  # "cpu" or "cuda"
+  precision: "float32"  # "float32" or "float16" for quantization
+  pipeline_mode: "segformer_yolov8_depthv2_fusion"
+  depth_model:
+    enabled: true
+    backend: "depth_anything_v2"  # depth_anything_v2 | proxy
+    model_name: "depth-anything/Depth-Anything-V2-Small-hf"
+    device: -1  # -1 CPU, 0 first CUDA GPU
+  depth_teachers:
+    enabled: false
+    device: "cpu"
+    lazy_load: true
+    allow_download: true
+    use_fp16: false
+    depth_anything_v2:
+      model: "depth-anything/Depth-Anything-V2-Small-hf"
+      revision: "main"
+    depth_pro:
+      model: "apple/DepthPro"
+      checkpoint: ""
+    metric3d:
+      model: "YvanYin/Metric3D"
+      variant: "metric3d_vit_small"
+      checkpoint: ""
+  efficientnet_signal:
+    enabled: true
+    model_path: "models/candidate/best_flood_model_water_aware_hardneg.pth"
+    max_depth_cm: 180.0
+    device: "cpu"
+    apply_corrections: true
+  mask_conditioned_fusion_signal:
+    enabled: true
+    model_path: "models/legacy/FloodDepth-MaskConditionedFusion.pth"
+    device: "cpu"
+    use_for_final_decision: false
+    high_flood_correction_enabled: true
+    high_flood_min_mask_depth_cm: 75.0
+    high_flood_max_current_depth_cm: 70.0
+    high_flood_min_gap_cm: 25.0
+    high_flood_min_water_coverage_pct: 45.0
+    high_flood_min_near_or_mid_pct: 35.0
+    high_flood_max_no_water_probability: 0.98
+    high_flood_max_wet_road_probability: 0.98
+    high_flood_min_weak_mask_coverage_pct: 12.0
+    high_flood_min_weak_mask_near_pct: 12.0
+    high_flood_min_efficientnet_depth_cm: 60.0
+    high_flood_min_dense_depth_cm: 70.0
+  no_water_guard:
+    enabled: true
+    model_path: "models/candidate/no_water_guard_teammate_augmented.pth"
+    wet_road_guard_model_path: "models/candidate/wet_road_no_water_guard_test0916.pth"
+    device: "cpu"
+    no_water_threshold: 0.99
+    max_water_coverage_pct: 5.0
+    max_near_water_coverage_pct: 5.0
+    max_no_water_reference_submersion: 0.12
+    wet_road_guard_enabled: true
+    wet_road_guard_threshold: 0.995
+    wet_road_guard_max_water_coverage_pct: 12.0
+    wet_road_guard_max_near_water_coverage_pct: 8.0
+  road_scene_classifier:
+    enabled: true
+    model_path: "models/candidate/road_scene_classifier_4class_shallow_v2.pth"
+    device: "cpu"
+    advisory_only: false
+    dry_road_override_enabled: true
+    dry_road_override_threshold: 0.995
+    wet_road_cap_enabled: true
+    wet_road_cap_threshold: 0.995
+    wet_road_cap_cm: 3.0
+    wet_road_cap_max_water_coverage_pct: 12.0
+    wet_road_cap_max_near_water_coverage_pct: 8.0
+    wet_road_cap_require_low_risk_evidence: false
+    # Conservative correction for scenes confidently identified as shallow flood.
+    # Meaningful-flood predictions are explicitly excluded from this cap.
+    shallow_flood_cap_enabled: false
+    shallow_flood_cap_threshold: 0.90
+    shallow_flood_cap_cm: 20.0
+    shallow_flood_cap_max_meaningful_probability: 0.05
+  dynamic_broad_mask_resolver:
+    enabled: true
+    load_classifier: true
+    classifier_model_path: "models/candidate/depth_regime_classifier_v6_targeted_conservative.pt"
+    device: "cpu"
+    min_image_flood_probability: 0.65
+    min_physical_evidence_count: 5
+    min_near_coverage_pct: 50.0
+    min_mid_coverage_pct: 50.0
+    min_reference_submersion: 0.70
+    strong_reference_min_count: 3
+    strong_reference_min_submersion: 0.70
+    strong_reference_min_water_coverage_pct: 40.0
+    strong_reference_min_mid_coverage_pct: 45.0
+    strong_reference_min_physical_evidence_count: 4
+    strong_reference_min_deep_probability: 0.60
+    strong_reference_max_input_depth_cm: 30.0
+    collapse_recovery_max_input_depth_cm: 20.0
+    collapse_recovery_min_pre_output_depth_cm: 35.0
+    collapse_recovery_min_mask_depth_cm: 30.0
+    collapse_recovery_min_model_cluster_depth_cm: 30.0
+    collapse_recovery_min_image_flood_probability: 0.80
+    collapse_recovery_min_water_coverage_pct: 40.0
+    collapse_recovery_max_no_water_probability: 0.20
+    collapse_recovery_min_physical_evidence_count: 2
+    full_evidence_count: 5
+    region_scale: 0.65
+    reference_scale: 0.50
+    dense_scale: 0.60
+    max_signal_iqr_cm: 25.0
+    min_confidence: 0.35
+    max_blend: 0.85
+    automatic_confidence_threshold: 0.70
+  residual_fusion_signal:
+    enabled: true
+    model_path: "models/legacy/residual_fusion_depth_model_ankle_v14_no_leak.pt"
+    device: "cpu"
+    apply_corrections: true
+    skip_low_water_gate: true
+    max_live_adjustment_cm: 120.0
+    allow_large_candidate_aligned_adjustment: true
+    large_adjustment_candidate_alignment_cm: 15.0
+    review_delta_cm: 20.0
+    moderate_flood_safety_fallback:
+      enabled: true
+      collapse_max_cm: 0.5
+      min_base_cm: 20.0
+      min_mask_depth_cm: 20.0
+      max_agreement_spread_cm: 8.0
+      max_dry_probability: 0.80
+      max_wet_probability: 0.70
+      max_no_water_probability: 0.90
+  strong_deep_flood_correction:
+    enabled: false
+    min_water_coverage_pct: 60.0
+    min_near_water_coverage_pct: 45.0
+    min_reference_count: 1
+    min_reference_submersion: 0.80
+    min_reference_depth_cm: 85.0
+    min_region_depth_cm: 65.0
+  use_mc_dropout_confidence: true
+  mc_passes: 8
+  
+  # LitServe Configuration
+  litserve:
+    host: "0.0.0.0"
+    port: 8000
+    
+    # Batching
+    max_batch_size: 8
+    batch_timeout: 0.05  # milliseconds
+    
+    # Workers & concurrency
+    workers: 4
+    accelerator: "cpu"  # "cpu" or "gpu"
+    
+    # Request handling
+    max_request_size: 52428800  # 50MB
+    request_timeout: 30  # seconds
+  
+  # Output configuration
+  output_format: "json"
+  confidence_threshold: 0.5
+  # Video review is a separate opt-in; global Gemini flags still apply.
+  video:
+    gemini_review_enabled: false
+  # Evidence only; no secondary signal has numerical promotion authority.
+  v6_evidence:
+    enabled: true
+    water: true
+    yolo: true
+    yolo_model_path: "models/yolov8n.pt"
+    relative_depth: true
+    depth_anything_model: "depth-anything/Depth-Anything-V2-Small-hf"
+    semantics: true
+  # Application eligibility controls. Neither changes EfficientNet weights or
+  # the controlled numerical correction policy. Disable independently to keep
+  # the ordinary V6 prediction path for these scenes.
+  v6_eligibility:
+    no_water_zero_enabled: true
+    no_reference_na_enabled: true
+    # Require agreement from all three semantic classifiers plus an almost
+    # empty water mask before treating a dry road as zero-depth.
+    corroborated_dry_road_enabled: true
+    dry_road_probability_threshold: 0.90
+    dry_road_min_no_water_probability: 0.70
+    dry_road_min_wet_guard_probability: 0.95
+    dry_road_max_water_coverage_pct: 1.0
+    dry_road_max_near_water_coverage_pct: 1.0
+    # Handle dry scenes where the classical mask reacts to concrete/shadows and
+    # the older no-water classifier disagrees. Require a stronger scene vote,
+    # negligible flood-class probability, and independent wet-guard support.
+    strong_dry_road_enabled: true
+    strong_dry_road_probability_threshold: 0.97
+    strong_dry_road_max_flood_probability: 0.03
+    strong_dry_road_min_wet_guard_probability: 0.90
+    strong_dry_road_max_water_coverage_pct: 10.0
+    strong_dry_road_max_near_water_coverage_pct: 10.0
+  # One internal V6 numerical authority. No candidate is approved yet:
+  # the available region estimate worsened development validation, and the
+  # mask-conditioned candidate lacks an independently validated V6 contract.
+  v6_controlled_correction:
+    enabled: true
+    max_abs_delta_cm: 5.0
+    max_relative_delta_fraction: 0.20
+    approved_candidates: []
+  llm_judge:
+    enabled: True
+    provider: "google"
+    model: "gemini-flash-latest"
+    endpoint: "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent"
+    google_api_key: ""
+    temperature: 0.0
+    max_output_tokens: 2048
+    apply_corrections: true
+  health_check_interval: 30  # seconds
+  ready_timeout: 60  # seconds on startup
+
+# ---------------------------------------------------------------------
+# VIDEO PROCESSING CONFIGURATION
+# ---------------------------------------------------------------------
+video:
+  # Process one frame out of every N frames when no CLI value is provided.
+  # For a 30 FPS video, 30 means about 1 frame per second.
+  skip_frames: 30
+
+# ---------------------------------------------------------------------
+# AWS DEPLOYMENT CONFIGURATION
+# ---------------------------------------------------------------------
+aws:
+  region: "ap-south-1"
+  
+  # EC2 Training Instance
+  ec2_instance_type: "p3.2xlarge"  # GPU-enabled for training
+  ec2_ami: "ami-0c55b159cbfafe1f0"  # Ubuntu 20.04 LTS
+  ec2_security_group: "flood-ml-sg"
+  
+  # S3 Artifact Storage
+  s3_artifacts_bucket: "bengaluru-flood-models"
+  s3_model_prefix: "production/best_flood_model.pth"
+  s3_logs_prefix: "training-logs/"
+  
+  # ECR Docker Registry
+  ecr_repository: "bengaluru-flood-inference"
+  ecr_tag: "latest"
+  
+  # ECS on Fargate (Inference)
+  ecs_cluster: "flood-inference-cluster"
+  ecs_service: "flood-depth-predictor"
+  ecs_task_definition: "flood-inference-task"
+  ecs_cpu: "2048"  # 2 vCPU
+  ecs_memory: "4096"  # 4GB RAM
+  ecs_container_port: 8000
+  ecs_desired_count: 2
+  
+  # Lambda (Batch Inference)
+  lambda_function_name: "flood-depth-batch-processor"
+  lambda_memory: 3008  # MB
+  lambda_timeout: 900  # 15 minutes
+  lambda_concurrent_executions: 10
+  
+  # CloudWatch Logging
+  cloudwatch_log_group: "/aws/flood-depth-estimator"
+  cloudwatch_log_retention: 30  # days
+
+# ---------------------------------------------------------------------
+# MONITORING & LOGGING
+# ---------------------------------------------------------------------
+monitoring:
+  log_level: "INFO"
+  log_dir: "logs"
+  
+  # Metrics
+  track_training_loss: true
+  track_validation_loss: true
+  track_inference_latency: true
+  track_batch_accuracy: true
+  
+  # Visualization
+  tensorboard_enabled: true
+  tensorboard_log_dir: "runs"
+  
+  # Alerts
+  alert_on_val_loss_plateau: true
+  alert_on_inference_latency_spike: true
+
+# ---------------------------------------------------------------------
+# ENVIRONMENT-SPECIFIC OVERRIDES
+# ---------------------------------------------------------------------
+environments:
+  development:
+    batch_size: 8
+    epochs: 2
+    early_stopping.patience: 2
+    data.use_local: true
+    litserve.workers: 1
+  
+  staging:
+    batch_size: 16
+    epochs: 10
+    early_stopping.patience: 3
+    data.use_s3: false
+    litserve.workers: 2
+  
+  production:
+    batch_size: 32
+    epochs: 20
+    early_stopping.patience: 5
+    data.use_s3: true
+    litserve.workers: 4
+    aws.ecs_desired_count: 3
+
+
+# ---------------------------------------------------------------------
+# SENSOR AGGREGATOR CONFIGURATION (legacy/aggregator.py)
+# ---------------------------------------------------------------------
+aggregator:
+  # Sliding window parameters
+  window_seconds: 600        # 10-minute window
+  burst_threshold: 5         # frames per camera before aggregation fires
+  backend: "redis"           # redis | memory
+  redis_url: "redis://localhost:6379/1"
+
+  # Depth thresholds for next_action_recommendation (metres)
+  thresholds:
+    advisory_m:  0.10        # > 10 cm  ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ ADVISORY
+    warning_m:   0.30        # > 30 cm  ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ WARNING_PUMP_ACTIVATION
+    alert_m:     0.60        # > 60 cm  ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ ALERT_TRAFFIC_MANAGEMENT
+    critical_m:  1.00        # > 100 cm ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ DEPLOY_EMERGENCY_DIVERSION
+
+  # Depth thresholds for geospatial intensity bands (centimetres)
+  # Used by src/geospatial_classifier.py
+    advisory_cm:  10.0
+    warning_cm:   30.0
+    alert_cm:     60.0
+    critical_cm: 100.0
+
+# Unified event contract and middleware policy
+event_processing:
+  schema_version: "1.0"
+  retry:
+    max_attempts: 3
+    base_delay_seconds: 0.5
+    max_delay_seconds: 6.0
+    jitter_seconds: 0.2
+  dlq:
+    enabled: true
+    backend: "redis"                  # redis | file
+    redis_url: "redis://localhost:6379/2"
+    redis_list_key: "flood:dlq:events"
+    file_path: "logs/dlq_events.jsonl"
+
+# Optional secret placeholders: use ${SECRET:ENV_VAR_NAME}
+secrets: {}
+
+# Local persistent storage for API-triggered camera workflows.
+storage:
+  sqlite_path: "data/flood_app.sqlite3"

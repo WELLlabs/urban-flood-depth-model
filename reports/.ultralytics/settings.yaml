@@ -1,0 +1,17 @@
+settings_version: 0.0.4
+datasets_dir: C:\Users\hiren\Downloads\flood-depth-model-flood-model-v6-shadow-dev\flood-depth-model-flood-model-v6-shadow-dev\datasets
+weights_dir: weights
+runs_dir: runs
+uuid: a7944e605ed4cb837511f590a7cbd5caeba72f5fe19643b095aba0a007badf5b
+sync: true
+api_key: ''
+openai_api_key: ''
+clearml: true
+comet: true
+dvc: true
+hub: true
+mlflow: true
+neptune: true
+raytune: true
+tensorboard: true
+wandb: true
