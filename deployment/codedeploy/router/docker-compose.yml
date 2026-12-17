@@ -1,0 +1,20 @@
+# Flood ROUTER = flood's application nginx (Compose project urban-flood-depth-router).
+# Always running; never recreated by a normal deploy. scripts/common.sh switch_router renders
+# conf.d/default.conf (from default.conf.tpl) to the ACTIVE color's port and runs
+# "nginx -t" + "nginx -s reload": old connections finish on the old color, new ones go to
+# the new color, so a deploy causes no downtime.
+# Host network, listening on 127.0.0.1:${APP_PORT} only (the host nginx proxies flood.<domain> here).
+services:
+  router:
+    image: nginx:1.27-alpine
+    container_name: urban-flood-depth-router
+    network_mode: host
+    volumes:
+      - ./conf.d:/etc/nginx/conf.d:ro # directory mount: a replaced file is seen on reload
+    restart: unless-stopped
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: ${AWS_REGION}
+        awslogs-group: ${APP_LOG_GROUP}
+        tag: "{{.Name}}"

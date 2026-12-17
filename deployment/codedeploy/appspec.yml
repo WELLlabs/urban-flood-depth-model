@@ -1,0 +1,27 @@
+# CodeDeploy (EC2/on-premises) - deploys this folder to /opt/urban-flood-depth on the SHARED app host.
+# The build adds app/ (repo source + Dockerfile) and deploy.env (commit, bucket, host port).
+version: 0.0
+os: linux
+
+files:
+  - source: /
+    destination: /opt/urban-flood-depth
+file_exists_behavior: OVERWRITE
+
+hooks:
+  BeforeInstall:
+    - location: scripts/before_install.sh
+      timeout: 120
+      runas: root
+  AfterInstall:
+    - location: scripts/after_install.sh
+      timeout: 2700 # builds the image on the EC2 (first build installs PyTorch: slowest)
+      runas: root
+  ApplicationStart:
+    - location: scripts/application_start.sh
+      timeout: 900 # starts the new color next to the old one and waits until it is healthy
+      runas: root
+  ValidateService:
+    - location: scripts/validate_service.sh
+      timeout: 600 # checks via the router, drains + stops the old color; failure -> rollback
+      runas: root
