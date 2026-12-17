@@ -1,0 +1,25 @@
+# CodeBuild "batch-update" project: the UpdateBatch stage, after the EC2 deploy succeeded.
+# Registers a new Batch job definition revision with this commit's GPU worker image
+# (pushed to ECR by the Build stage). The web app submits video jobs by job definition name,
+# so new GPU jobs use this revision from now on.
+#
+# Environment (set by Terraform): JOB_DEFINITION_NAME, WORKER_REPO_URL
+version: 0.2
+
+env:
+  shell: bash
+
+phases:
+  build:
+    on-failure: ABORT
+    commands:
+      # Same source commit as the Build stage -> same image tag.
+      - IMAGE_TAG="${CODEBUILD_RESOLVED_SOURCE_VERSION:0:12}"
+      - '[ -n "$IMAGE_TAG" ] || { echo "No source commit id"; exit 1; }'
+      - REPO_NAME="${WORKER_REPO_URL#*/}"
+      - >-
+        aws ecr describe-images --repository-name "$REPO_NAME" --image-ids imageTag="$IMAGE_TAG"
+        --query 'imageDetails[0].imagePushedAt' --output text
+        || { echo "Worker image $WORKER_REPO_URL:$IMAGE_TAG not found in ECR"; exit 1; }
+      - JOB_DEFINITION_ARN=$(bash deployment/scripts/register-job-definition.sh "$WORKER_REPO_URL:$IMAGE_TAG")
+      - echo "Registered $JOB_DEFINITION_ARN"

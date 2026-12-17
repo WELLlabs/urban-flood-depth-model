@@ -403,9 +403,27 @@ def create_app(model_path: str = "severity_model.pth") -> Flask:
                   const body = new FormData(byId("video-form"));
                   body.set("video", selectedVideo, selectedVideo.name);
                   const response = await fetch("/predict_video", {method: "POST", body});
-                  const result = await response.json();
+                  let result = await response.json();
                   if (currentRequest !== requestNumber) return;
                   if (!response.ok) throw new Error(result.error || "Video analysis failed.");
+                  if (response.status === 202) {
+                    // AWS deployment: the video runs as a GPU job on AWS Batch. Poll until it is done.
+                    const started = Date.now();
+                    const waiting = {SUBMITTED: "Queued", PENDING: "Queued", RUNNABLE: "Waiting for a GPU machine (can take a few minutes)",
+                                     STARTING: "GPU machine starting", RUNNING: "Analyzing frames on the GPU"};
+                    for (;;) {
+                      await new Promise(resolve => setTimeout(resolve, 5000));
+                      if (currentRequest !== requestNumber) return;
+                      const poll = await fetch("/video_jobs/" + encodeURIComponent(result.job_id));
+                      const state = await poll.json();
+                      if (currentRequest !== requestNumber) return;
+                      if (state.status === "SUCCEEDED") { result = state; break; }
+                      if (state.status === "FAILED" || state.status === "UNKNOWN" || !poll.ok)
+                        throw new Error(state.error || "Video analysis failed.");
+                      const minutes = Math.floor((Date.now() - started) / 60000);
+                      byId("result-comment").textContent = (waiting[state.status] || state.status) + "… (" + minutes + " min)";
+                    }
+                  }
                   showVideoResult(result);
                 } catch (error) {
                   if (currentRequest === requestNumber) {
@@ -622,6 +640,12 @@ def create_app(model_path: str = "severity_model.pth") -> Flask:
         if skip_frames < 1:
             return jsonify({"error": "skip_frames must be at least 1"}), 400
 
+        from src import video_batch
+        if video_batch.executor() == "batch":
+            # AWS deployment only: hand the video to a GPU job on AWS Batch (the worker runs this
+            # same route there in local mode). The page polls /video_jobs/<job_id>.
+            return video_batch.submit_upload(video_file, skip_frames)
+
         import cv2
         import numpy as np
         from scripts.run_v6_shadow_video import process_saved_frames
@@ -697,6 +721,12 @@ def create_app(model_path: str = "severity_model.pth") -> Flask:
         if not re.fullmatch(r"[0-9a-f]{32}", run_id):
             abort(404)
         return send_from_directory((VIDEO_RUNS / run_id).resolve(), name)
+
+    @app.get("/video_jobs/<job_id>")
+    def video_job_status(job_id):
+        """AWS deployment only: status of a video GPU job; its result once done."""
+        from src import video_batch
+        return video_batch.status_response(job_id)
 
     @app.get("/status")
     def status():

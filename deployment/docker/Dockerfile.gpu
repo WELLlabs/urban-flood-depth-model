@@ -1,0 +1,37 @@
+# Urban Flood Depth GPU worker for AWS Batch (batch_worker.py: one video analysis per job).
+# Built by CodeBuild (deployment/buildspec.yml), pushed to ECR <name>-flood/gpu-worker; the job
+# definition runs: python -m batch_worker <job_id>. Weights are NOT in the image: the worker
+# downloads s3://<data-bucket>/models/ at start.
+# CUDA comes with the PyTorch cu121 wheels; the Batch ECS GPU AMI provides the NVIDIA driver.
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    HF_HOME=/opt/hf \
+    MPLCONFIGDIR=/tmp/matplotlib \
+    YOLO_CONFIG_DIR=/tmp/ultralytics
+
+# OpenCV runtime libraries; ffmpeg/ffprobe for DAV/DHAV videos (src/v6_video_input.py).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libglib2.0-0 libgl1 libgomp1 ffmpeg \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --index-url https://download.pytorch.org/whl/cu121 torch==2.2.1 torchvision==0.17.1 \
+ && pip install -r requirements.txt
+
+# src/v6_inference.py loads Depth-Anything with local_files_only=True: put it in the HF cache now.
+RUN python -c "from huggingface_hub import snapshot_download; snapshot_download('depth-anything/Depth-Anything-V2-Small-hf')" \
+ && python -c "import transformers" # one-time HF cache migration now, while /opt/hf is writable
+
+COPY . .
+
+# Non-root; models/ is filled from S3 at job start, reports/ gets per-frame output.
+RUN useradd --system --uid 10001 --home-dir /app app \
+ && mkdir -p models reports data logs \
+ && chown -R app:app models reports data logs
+USER app
