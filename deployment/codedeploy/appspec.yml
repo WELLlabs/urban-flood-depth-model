@@ -1,11 +1,11 @@
-# CodeDeploy (EC2/on-premises) - deploys this folder to /opt/urban-flood-depth on the SHARED app host.
-# The build adds app/ (repo source + Dockerfile) and deploy.env (commit, bucket, host port).
+# CodeDeploy (EC2/on-premises) - deploys this folder to /opt/urban-flood-depth/app on the SHARED app host.
+# The build adds backend/ (repo source + Dockerfile) and deploy.env (commit, bucket, host port).
 version: 0.0
 os: linux
 
 files:
   - source: /
-    destination: /opt/urban-flood-depth
+    destination: /opt/urban-flood-depth/app
 file_exists_behavior: OVERWRITE
 
 hooks:

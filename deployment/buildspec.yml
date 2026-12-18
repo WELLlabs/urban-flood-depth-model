@@ -1,5 +1,5 @@
 # CodeBuild "build" project (welllabs-ai-infrastructure/modules/pipeline, via modules/app).
-#   1. Bundles the runtime source into deployment/codedeploy/app/ (web image, built on the EC2).
+#   1. Bundles the runtime source into deployment/codedeploy/backend/ (web image, built on the EC2).
 #   2. Builds the GPU worker image (deployment/docker/Dockerfile.gpu, video analysis on AWS Batch)
 #      from that same source and pushes it to ECR (tag = commit id). The only ECR image.
 # The Batch job definition is updated later, by the UpdateBatch stage (buildspec-batch.yml),
@@ -7,7 +7,7 @@
 #
 # Environment (set by Terraform): ECR_REGISTRY, WORKER_REPO_URL, JOB_DEFINITION_NAME,
 # JOB_QUEUE_NAME, DATA_BUCKET, APP_LOG_GROUP, APP_PORT (127.0.0.1 port of this app's nginx on the
-# shared EC2, behind the host nginx), BACKEND_ENV_SECRET (Secrets Manager secret NAME; the value
+# shared EC2, behind the host nginx), BACKEND_ENV_SECRET + BATCH_ENV_SECRET (Secrets Manager secret NAMEs; the value
 # is read on the EC2, never here)
 version: 0.2
 
@@ -24,33 +24,42 @@ phases:
       - '[ -n "$IMAGE_TAG" ] || { echo "No source commit id"; exit 1; }'
       - echo "Image tag $IMAGE_TAG"
       - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ECR_REGISTRY"
-      # Previous image as layer cache (missing on the first build: fine).
-      - docker pull "$WORKER_REPO_URL:latest" || true
+      - |
+        SKIP_WORKER=0
+        if aws ecr describe-images --repository-name "${WORKER_REPO_URL#*/}" --image-ids imageTag="$IMAGE_TAG" >/dev/null 2>&1; then
+          SKIP_WORKER=1
+          echo "Worker image $IMAGE_TAG already in ECR (same commit re-run): reusing it"
+        else
+          # Previous image as layer cache (missing on the first build: fine).
+          docker pull "$WORKER_REPO_URL:latest" || true
+        fi
 
   build:
     on-failure: ABORT
     commands:
       # Runtime source only: no datasets, test images, training code, docs or weights
       # (weights come from s3://<data-bucket>/models/: deploy sync on the EC2, download in the worker).
-      - mkdir -p deployment/codedeploy/app
+      - mkdir -p deployment/codedeploy/backend
       - >-
         tar -cf - --exclude=./.git --exclude=./.github --exclude=./deployment
         --exclude=./test_images --exclude=./tests --exclude=./training --exclude=./training_data
         --exclude=./evaluation_data --exclude=./flood_dataset --exclude=./docs
         --exclude='*.pth' --exclude='*.pt' --exclude=__pycache__ --exclude=.venv --exclude='.env'
         --exclude=./data --exclude=./logs .
-        | tar -C deployment/codedeploy/app -xf -
-      - cp deployment/docker/Dockerfile deployment/docker/.dockerignore deployment/codedeploy/app/
-      - >-
-        docker build --build-arg BUILDKIT_INLINE_CACHE=1
-        --cache-from "$WORKER_REPO_URL:latest"
-        -f deployment/docker/Dockerfile.gpu
-        -t "$WORKER_REPO_URL:$IMAGE_TAG" -t "$WORKER_REPO_URL:latest" deployment/codedeploy/app
+        | tar -C deployment/codedeploy/backend -xf -
+      - cp deployment/docker/Dockerfile deployment/docker/.dockerignore deployment/codedeploy/backend/
+      - |
+        if [ "$SKIP_WORKER" = 0 ]; then
+          docker build --build-arg BUILDKIT_INLINE_CACHE=1 \
+            --cache-from "$WORKER_REPO_URL:latest" \
+            -f deployment/docker/Dockerfile.gpu \
+            -t "$WORKER_REPO_URL:$IMAGE_TAG" -t "$WORKER_REPO_URL:latest" deployment/codedeploy/backend
+        fi
 
   post_build:
     on-failure: ABORT
     commands:
-      - docker push --all-tags "$WORKER_REPO_URL"
+      - if [ "$SKIP_WORKER" = 0 ]; then docker push --all-tags "$WORKER_REPO_URL"; fi
       # deploy.env: this commit's settings for the EC2. Video jobs are submitted by job
       # definition NAME, i.e. the latest revision registered by the UpdateBatch stage.
       - |
@@ -63,6 +72,7 @@ phases:
         APP_LOG_GROUP=$APP_LOG_GROUP
         APP_PORT=$APP_PORT
         BACKEND_ENV_SECRET=$BACKEND_ENV_SECRET
+        BATCH_ENV_SECRET=$BATCH_ENV_SECRET
         EOF
       - cat deployment/codedeploy/deploy.env
       - du -sh deployment/codedeploy

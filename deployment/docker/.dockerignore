@@ -5,3 +5,5 @@ __pycache__
 secrets.env
 *.pth
 *.pt
+# EC2 deploy only: weights synced from S3 next to the source in /opt/urban-flood-depth/app/backend/
+models/

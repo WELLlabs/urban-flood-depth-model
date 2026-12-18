@@ -27,4 +27,5 @@ fi
 # (a rollback rebuilds from its own bundled source if its image is gone).
 docker image prune -af --filter "until=72h" >/dev/null || true
 docker builder prune -af --filter "until=168h" >/dev/null || true
+legacy_cleanup
 log "Deployment validated: $ACTIVE live on 127.0.0.1:$APP_PORT"
