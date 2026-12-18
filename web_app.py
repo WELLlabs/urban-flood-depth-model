@@ -626,6 +626,8 @@ def create_app(model_path: str = "severity_model.pth") -> Flask:
         except Exception as exc:
             logger.warning("Annotation unavailable: %s", exc)
         logger.info("Done: depth %s cm", output.get("application_final_depth_cm"))
+        from src import video_batch
+        video_batch.archive_image_async(image_file.filename, image_bytes, output)  # EC2: copy to S3
         return jsonify(output)
 
     @app.post("/predict_video")

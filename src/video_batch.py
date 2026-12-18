@@ -11,18 +11,22 @@ Data bucket layout (the IAM policies are scoped to these prefixes):
   results/<job_id>/result.json     /predict_video's JSON         (worker writes, web reads)
   results/<job_id>/annotated.webm  annotated video               (worker writes, browser streams)
   results/<job_id>/error.json      {"error"} if the route failed (worker writes, web reads)
+  inputs/images/<image_id>/<name>  uploaded image (EC2 /predict keeps a copy; see archive_image)
+  results/images/<image_id>/result.json, annotated.jpg   its analysis result
   models/                          weights, uploaded by hand     (worker reads)
 
 Credentials: the EC2 instance role (web) and the Batch job role (worker); never static keys.
 """
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
 from pathlib import Path
 import re
 import tempfile
+import threading
 from typing import Any
 import uuid
 
@@ -70,6 +74,33 @@ def get_json(key: str) -> dict[str, Any] | None:
             return None
         raise
     return json.loads(body)
+
+
+def archive_image(image_name: str, image_bytes: bytes, output: dict[str, Any]) -> None:
+    """Keep a copy of an analysed image and its result in the data bucket (EC2 only). Never raises."""
+    try:
+        image_id = uuid.uuid4().hex
+        name = re.sub(r"[^A-Za-z0-9._-]", "_", image_name or "image")[-100:] or "image"
+        client, bkt = s3(), bucket()
+        client.put_object(Bucket=bkt, Key=f"inputs/images/{image_id}/{name}", Body=image_bytes)
+        result = {k: v for k, v in output.items() if k != "annotated_image"}
+        result.update(image_name=image_name, image_id=image_id)
+        client.put_object(Bucket=bkt, Key=f"results/images/{image_id}/result.json",
+                          Body=json.dumps(result, default=str).encode(), ContentType="application/json")
+        annotated = output.get("annotated_image")
+        if isinstance(annotated, str) and annotated.startswith("data:image/jpeg;base64,"):
+            client.put_object(Bucket=bkt, Key=f"results/images/{image_id}/annotated.jpg",
+                              Body=base64.b64decode(annotated.split(",", 1)[1]), ContentType="image/jpeg")
+        logger.info("Image %s archived to s3://%s/inputs/images/%s/", name, bkt, image_id)
+    except Exception as exc:  # the user's answer never depends on this copy
+        logger.warning("Image archive to S3 failed (ignored): %s", exc)
+
+
+def archive_image_async(image_name: str, image_bytes: bytes, output: dict[str, Any]) -> None:
+    """Background copy; only when FLOOD_EXECUTOR=batch (the EC2 deployment), a no-op on laptops."""
+    if executor() != "batch":
+        return
+    threading.Thread(target=archive_image, args=(image_name, image_bytes, dict(output)), daemon=True).start()
 
 
 def submit_video(job_id: str, local_path: str, suffix: str, video_name: str, skip_frames: int) -> str:
