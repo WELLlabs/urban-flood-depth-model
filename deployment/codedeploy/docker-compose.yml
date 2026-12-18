@@ -1,4 +1,4 @@
-# ONE COLOR of flood's blue/green stack on the SHARED app EC2 (/opt/urban-flood-depth).
+# ONE COLOR of flood's blue/green stack on the SHARED app EC2 (/opt/urban-flood-depth/app).
 #
 #   host nginx (apt, 80/443; flood.<domain> site + certificate added by hand)
 #     -> 127.0.0.1:${APP_PORT}    flood ROUTER nginx = flood's application nginx (router/,
@@ -16,7 +16,7 @@
 # health-checks it, switches the router, then stops the old color: zero downtime.
 # Published only on 127.0.0.1, never on 0.0.0.0. Volumes have fixed names, so both colors
 # use the same data. The image is built HERE on the EC2 (scripts/after_install.sh), tagged with
-# the commit id. Values come from .env (written from deploy.env by scripts/after_install.sh).
+# the commit id. Values come from ../shared/batch.env (written from deploy.env by scripts/after_install.sh).
 
 x-logging: &awslogs
   driver: awslogs
@@ -27,10 +27,10 @@ x-logging: &awslogs
 
 services:
   web:
-    build: ./app
+    build: ./backend
     image: urban-flood-depth-web:${IMAGE_TAG}
     env_file:
-      - ./secrets.env # from Secrets Manager <app>-backend-env (e.g. GOOGLE_API_KEY), mode 600
+      - ../shared/backend.env # from Secrets Manager <app>-backend-env (e.g. GOOGLE_API_KEY), mode 600
     environment:
       FLOOD_APP_ENV: production
       FLOOD_EXECUTOR: batch # videos -> AWS Batch GPU (src/video_batch.py); images stay on CPU
@@ -42,8 +42,11 @@ services:
       AWS_DEFAULT_REGION: ${AWS_REGION}
     ports:
       - "127.0.0.1:${COLOR_PORT:?set by scripts/common.sh}:5000"
+    # Same command as the Dockerfile (CMD), plus a copy of the output in logs/backend/backend.log.
+    command: ["bash", "-c", "exec gunicorn --bind 0.0.0.0:5000 --workers 1 --threads 4 --timeout 3600 --access-logfile - web_app:app > >(tee -a /var/log/app/backend.log) 2>&1"]
     volumes:
-      - ./models:/app/models:ro # synced from s3://<data-bucket>/models/ (models/README.md layout)
+      - ${LOG_DIR:?set by scripts/common.sh}/backend:/var/log/app
+      - ./backend/models:/app/models:ro # synced from s3://<data-bucket>/models/ (models/README.md layout)
       - flood_data:/app/data # SQLite (config storage.sqlite_path)
       - flood_reports:/app/reports # image reports, ultralytics settings
     healthcheck:

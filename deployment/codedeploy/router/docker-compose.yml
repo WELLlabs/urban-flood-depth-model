@@ -11,6 +11,7 @@ services:
     network_mode: host
     volumes:
       - ./conf.d:/etc/nginx/conf.d:ro # directory mount: a replaced file is seen on reload
+      - ${LOG_DIR:?set by scripts/common.sh}/nginx:/var/log/nginx # access.log + error.log (logs/nginx)
     restart: unless-stopped
     logging:
       driver: awslogs
