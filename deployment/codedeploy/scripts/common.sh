@@ -191,3 +191,16 @@ legacy_cleanup() {
   log "Removing the old flat layout from $BASE_DIR"
   find "$BASE_DIR" -mindepth 1 -maxdepth 1 ! -name app ! -name logs ! -name shared -exec rm -rf {} +
 }
+
+# Disk: keep only the live image (KEEP_IMAGES=1) of each image of this
+# app; remove every older one. A running container's image is never removed (docker refuses).
+# A rollback rebuilds the previous revision from its bundled source (a few minutes).
+KEEP_IMAGES=1   # images kept per repo: 1 = live only (no backup), 2 = live + one backup
+prune_old_images() {
+  local repo
+  for repo in $(docker image ls --format '{{.Repository}}' | grep -E "^${APP}-" | sort -u); do
+    docker image ls "$repo" --format '{{.CreatedAt}} {{.ID}}' | sort -r | awk -v keep="$KEEP_IMAGES" 'NR>keep {print $NF}' \
+      | sort -u | xargs -r docker rmi 2>/dev/null || true
+  done
+  docker image prune -f >/dev/null || true     # untagged leftovers
+}

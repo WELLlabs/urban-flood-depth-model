@@ -23,9 +23,9 @@ if color_running "$OLD"; then
   compose_color "$OLD" down --remove-orphans
 fi
 
-# Free disk: unused images older than 3 days and build cache older than 7 days
-# (a rollback rebuilds from its own bundled source if its image is gone).
-docker image prune -af --filter "until=72h" >/dev/null || true
+# Free disk: keep the live image + one backup of this app's images, build cache older than 7 days
+# (a rollback further back rebuilds from its own bundled source if its image is gone).
+prune_old_images
 docker builder prune -af --filter "until=168h" >/dev/null || true
 legacy_cleanup
 log "Deployment validated: $ACTIVE live on 127.0.0.1:$APP_PORT"
