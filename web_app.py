@@ -647,7 +647,7 @@ def create_app(model_path: str = "severity_model.pth") -> Flask:
             # AWS deployment only: hand the video to a GPU job on AWS Batch (the worker runs this
             # same route there in local mode). The page polls /video_jobs/<job_id>.
             return video_batch.submit_upload(video_file, skip_frames)
-
+ 
         import cv2
         import numpy as np
         from scripts.run_v6_shadow_video import process_saved_frames
