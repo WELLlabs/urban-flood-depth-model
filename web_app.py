@@ -157,7 +157,7 @@ def create_app(model_path: str = "severity_model.pth") -> Flask:
                   <div class="loading" id="video-loading" role="status" hidden><span class="spinner" aria-hidden="true"></span>Processing video frames… this can take a while.</div>
                   <p class="error" id="video-error" role="alert" hidden></p>
                 </form>
-                <form id="upload-form" action="/predict" method="post" enctype="multipart/form-data">
+                <form id="upload-form" action="predict" method="post" enctype="multipart/form-data">
                   <label class="dropzone" id="dropzone" for="image" tabindex="0" role="button" aria-label="Choose or drop an image">
                     <span class="upload-icon" aria-hidden="true">↑</span>
                     <span class="drop-title">Drag and drop an image here</span>
@@ -402,7 +402,7 @@ def create_app(model_path: str = "severity_model.pth") -> Flask:
                 try {
                   const body = new FormData(byId("video-form"));
                   body.set("video", selectedVideo, selectedVideo.name);
-                  const response = await fetch("/predict_video", {method: "POST", body});
+                  const response = await fetch("predict_video", {method: "POST", body});
                   let result = await response.json();
                   if (currentRequest !== requestNumber) return;
                   if (!response.ok) throw new Error(result.error || "Video analysis failed.");
@@ -414,7 +414,7 @@ def create_app(model_path: str = "severity_model.pth") -> Flask:
                     for (;;) {
                       await new Promise(resolve => setTimeout(resolve, 5000));
                       if (currentRequest !== requestNumber) return;
-                      const poll = await fetch("/video_jobs/" + encodeURIComponent(result.job_id));
+                      const poll = await fetch("video_jobs/" + encodeURIComponent(result.job_id));
                       const state = await poll.json();
                       if (currentRequest !== requestNumber) return;
                       if (state.status === "SUCCEEDED") { result = state; break; }
@@ -452,7 +452,7 @@ def create_app(model_path: str = "severity_model.pth") -> Flask:
                 try {
                   const body = new FormData(form);
                   body.set("image", selectedFile, selectedFile.name);
-                  const response = await fetch("/predict", {method: "POST", body});
+                  const response = await fetch("predict", {method: "POST", body});
                   const result = await response.json();
                   if (currentRequest !== requestNumber) return;
                   if (!response.ok) throw new Error(result.error || "Analysis failed. Please try another image.");
@@ -713,7 +713,7 @@ def create_app(model_path: str = "severity_model.pth") -> Flask:
         depths = [f["application_final_depth_cm"] for f in frames
                   if isinstance(f["application_final_depth_cm"], (int, float))]
         summary.update(video_path=video_file.filename, run_id=run_id,
-                       annotated_video_url=f"/video_runs/{run_id}/annotated.webm" if has_video else None,
+                       annotated_video_url=f"video_runs/{run_id}/annotated.webm" if has_video else None,
                        frames_with_depth=len(depths), max_depth_cm=max(depths) if depths else None,
                        median_depth_cm=sorted(depths)[len(depths) // 2] if depths else None)
         return jsonify({"summary": summary, "frames": frames})
